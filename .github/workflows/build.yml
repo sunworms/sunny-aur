@@ -1,0 +1,84 @@
+name: build sway-scroll-git
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['pkg/**', '.github/workflows/build.yml']
+  schedule:
+    - cron: '30 21 * * *'
+
+permissions:
+  contents: write
+
+concurrency: pacman-repo
+
+env:
+  REPO_NAME: scroll-repo
+  TAG: x86_64
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git github-cli
+
+      - uses: actions/checkout@v4
+
+      - name: Check for changes
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          upstream=$(git ls-remote https://github.com/dawsers/scroll.git HEAD | cut -f1)
+          [ -n "$upstream" ]
+          recipe=$(cat pkg/* | sha256sum | cut -d' ' -f1)
+          echo "$upstream $recipe" > /tmp/state
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p state -O /tmp/old 2>/dev/null || true
+          build=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$(date +%u)" != 7 ] && cmp -s /tmp/state /tmp/old; then
+            build=false
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        if: steps.check.outputs.build == 'true'
+        run: |
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          echo 'OPTIONS+=(!debug)' >> /etc/makepkg.conf
+          echo "MAKEFLAGS=-j$(nproc)" >> /etc/makepkg.conf
+          cp -r pkg /tmp/build
+          mkdir /tmp/out
+          chown -R builder /tmp/build /tmp/out
+          cd /tmp/build
+          rel=$(sed -n 's/^pkgrel=//p' PKGBUILD)
+          sudo -u builder makepkg -so --noconfirm
+          sed -i "s/^pkgrel=.*/pkgrel=$rel.$GITHUB_RUN_NUMBER/" PKGBUILD
+          sudo -u builder env PKGDEST=/tmp/out makepkg -sef --holdver --noconfirm
+
+      - name: Publish
+        if: steps.check.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd /tmp/out
+          repo-add "$REPO_NAME.db.tar.gz" ./*.pkg.tar.zst
+          for f in db files; do
+            rm "$REPO_NAME.$f"
+            cp "$REPO_NAME.$f.tar.gz" "$REPO_NAME.$f"
+          done
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "pacman repo" --notes "Built by Actions"
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber ./*.pkg.tar.zst
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$REPO_NAME".{db,files}
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber /tmp/state
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' |
+            grep '\.pkg\.tar\.zst$' |
+            while read -r a; do
+              [ -e "$a" ] || gh release delete-asset "$TAG" "$a" -R "$GITHUB_REPOSITORY" -y
+            done
