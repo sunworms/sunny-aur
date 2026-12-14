@@ -77,6 +77,7 @@ jobs:
           cd /tmp/build
           rel=$(sed -n 's/^pkgrel=//p' PKGBUILD)
           sudo -u builder makepkg -so --noconfirm
+          if [ -x /usr/bin/sway ]; then setcap -r /usr/bin/sway || true; fi
           sed -i "s/^pkgrel=.*/pkgrel=$rel.$GITHUB_RUN_NUMBER/" PKGBUILD
           sudo -u builder env LC_CTYPE=C.UTF-8 PKGDEST=/tmp/out makepkg -sef --holdver --noconfirm
           cp "/tmp/state-$PKG" /tmp/out/
