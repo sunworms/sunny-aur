@@ -1,9 +1,9 @@
-name: build sway-scroll-git
+name: build sunny-aur
 
 on:
   workflow_dispatch:
   push:
-    paths: ['pkg/**', '.github/workflows/build.yml']
+    paths: ['pkgs/**', '.github/workflows/build.yml']
   schedule:
     - cron: '30 21 * * *'
 
@@ -13,13 +13,23 @@ permissions:
 concurrency: pacman-repo
 
 env:
-  REPO_NAME: scroll-repo
+  REPO_NAME: sunny-aur
   TAG: x86_64
 
 jobs:
   build:
     runs-on: ubuntu-latest
     container: archlinux:base-devel
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pkg: sway-scroll-git
+            upstream: https://github.com/dawsers/scroll.git
+          - pkg: foot-git
+            upstream: https://codeberg.org/dnkl/foot.git
+          - pkg: xdg-desktop-portal-termfilechooser-hunkyburrito-git
+            upstream: https://github.com/hunkyburrito/xdg-desktop-portal-termfilechooser.git
     defaults:
       run:
         shell: bash
@@ -33,52 +43,103 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          PKG: ${{ matrix.pkg }}
+          UPSTREAM: ${{ matrix.upstream }}
         run: |
-          upstream=$(git ls-remote https://github.com/dawsers/scroll.git HEAD | cut -f1)
-          [ -n "$upstream" ]
-          recipe=$(cat pkg/* | sha256sum | cut -d' ' -f1)
-          echo "$upstream $recipe" > /tmp/state
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p state -O /tmp/old 2>/dev/null || true
+          head=release
+          if [ -n "$UPSTREAM" ]; then
+            head=$(git ls-remote "$UPSTREAM" HEAD | cut -f1)
+            [ -n "$head" ]
+          fi
+          recipe=$(cat "pkgs/$PKG"/* | sha256sum | cut -d' ' -f1)
+          echo "$head $recipe" > "/tmp/state-$PKG"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "state-$PKG" -O /tmp/old 2>/dev/null || true
           build=true
-          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$(date +%u)" != 7 ] && cmp -s /tmp/state /tmp/old; then
+          if cmp -s "/tmp/state-$PKG" /tmp/old &&
+             [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] &&
+             ! { [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$(date +%u)" = 7 ]; }; then
             build=false
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
 
       - name: Build
         if: steps.check.outputs.build == 'true'
+        env:
+          PKG: ${{ matrix.pkg }}
         run: |
           useradd -m builder
           echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
           echo 'OPTIONS+=(!debug)' >> /etc/makepkg.conf
           echo "MAKEFLAGS=-j$(nproc)" >> /etc/makepkg.conf
-          cp -r pkg /tmp/build
+          cp -r "pkgs/$PKG" /tmp/build
           mkdir /tmp/out
           chown -R builder /tmp/build /tmp/out
           cd /tmp/build
           rel=$(sed -n 's/^pkgrel=//p' PKGBUILD)
           sudo -u builder makepkg -so --noconfirm
           sed -i "s/^pkgrel=.*/pkgrel=$rel.$GITHUB_RUN_NUMBER/" PKGBUILD
-          sudo -u builder env PKGDEST=/tmp/out makepkg -sef --holdver --noconfirm
+          sudo -u builder env LC_CTYPE=C.UTF-8 PKGDEST=/tmp/out makepkg -sef --holdver --noconfirm
+          cp "/tmp/state-$PKG" /tmp/out/
+
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.build == 'true'
+        with:
+          name: pkg-${{ matrix.pkg }}
+          path: /tmp/out/*
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed github-cli
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pkg-*
+          path: out
+          merge-multiple: true
 
       - name: Publish
-        if: steps.check.outputs.build == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          cd /tmp/out
-          repo-add "$REPO_NAME.db.tar.gz" ./*.pkg.tar.zst
+          shopt -s nullglob
+          mkdir -p out
+          cd out
+          pkgs=(*.pkg.tar.zst)
+          if [ ${#pkgs[@]} = 0 ]; then echo "nothing new"; exit 0; fi
+
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --title "pacman repo" --notes "Built by Actions"
+
+          assets=$(gh release view "$TAG" --json assets -q '.assets[].name')
+          for f in db files; do
+            if grep -qx "$REPO_NAME.$f" <<<"$assets"; then
+              gh release download "$TAG" -p "$REPO_NAME.$f" -O "$REPO_NAME.$f.tar.gz"
+            fi
+          done
+          repo-add "$REPO_NAME.db.tar.gz" "${pkgs[@]}"
           for f in db files; do
             rm "$REPO_NAME.$f"
             cp "$REPO_NAME.$f.tar.gz" "$REPO_NAME.$f"
           done
-          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "pacman repo" --notes "Built by Actions"
-          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber ./*.pkg.tar.zst
-          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$REPO_NAME".{db,files}
-          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber /tmp/state
-          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' |
-            grep '\.pkg\.tar\.zst$' |
+
+          gh release upload "$TAG" --clobber "${pkgs[@]}"
+          gh release upload "$TAG" --clobber "$REPO_NAME".{db,files}
+          gh release upload "$TAG" --clobber state-*
+
+          keep=$(tar -xOf "$REPO_NAME.db.tar.gz" --wildcards '*/desc' | sed -n '/^%FILENAME%$/{n;p}')
+          [ -n "$keep" ]
+          gh release view "$TAG" --json assets -q '.assets[].name' |
+            { grep '\.pkg\.tar\.zst$' || true; } |
             while read -r a; do
-              [ -e "$a" ] || gh release delete-asset "$TAG" "$a" -R "$GITHUB_REPOSITORY" -y
+              grep -qxF "$a" <<<"$keep" || gh release delete-asset "$TAG" "$a" -y
             done
