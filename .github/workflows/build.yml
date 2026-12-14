@@ -25,47 +25,24 @@ jobs:
       matrix:
         include:
           - pkg: sway-scroll-git
-            upstream: https://github.com/dawsers/scroll.git
           - pkg: foot-git
-            upstream: https://codeberg.org/dnkl/foot.git
           - pkg: xdg-desktop-portal-termfilechooser-hunkyburrito-git
-            upstream: https://github.com/hunkyburrito/xdg-desktop-portal-termfilechooser.git
+          - pkg: fuzzel-git
     defaults:
       run:
         shell: bash
     steps:
       - name: Install tools
-        run: pacman -Syu --noconfirm --needed git github-cli
+        run: pacman -Syu --noconfirm --needed git github-cli pacman-contrib
 
       - uses: actions/checkout@v4
 
-      - name: Check for changes
+      - name: Check for a new version
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
           PKG: ${{ matrix.pkg }}
-          UPSTREAM: ${{ matrix.upstream }}
-        run: |
-          head=release
-          if [ -n "$UPSTREAM" ]; then
-            head=$(git ls-remote "$UPSTREAM" HEAD | cut -f1)
-            [ -n "$head" ]
-          fi
-          recipe=$(cat "pkgs/$PKG"/* | sha256sum | cut -d' ' -f1)
-          echo "$head $recipe" > "/tmp/state-$PKG"
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "state-$PKG" -O /tmp/old 2>/dev/null || true
-          build=true
-          if cmp -s "/tmp/state-$PKG" /tmp/old &&
-             [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] &&
-             ! { [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$(date +%u)" = 7 ]; }; then
-            build=false
-          fi
-          echo "build=$build" >> "$GITHUB_OUTPUT"
-
-      - name: Build
-        if: steps.check.outputs.build == 'true'
-        env:
-          PKG: ${{ matrix.pkg }}
+          TAGS: ${{ matrix.tags }}
         run: |
           useradd -m builder
           echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
@@ -75,12 +52,45 @@ jobs:
           mkdir /tmp/out
           chown -R builder /tmp/build /tmp/out
           cd /tmp/build
-          rel=$(sed -n 's/^pkgrel=//p' PKGBUILD)
+          old=$(sed -n 's/^pkgver=//p' PKGBUILD)
+
+          if [ -n "$TAGS" ]; then
+            latest=$(git ls-remote --tags --refs "$TAGS" |
+              sed -n 's|.*refs/tags/v\([0-9][0-9.]*\)$|\1|p' | sort -V | tail -n1)
+            [ -n "$latest" ]
+            if [ "$(vercmp "$latest" "$old")" -gt 0 ]; then
+              sed -i "s/^pkgver=.*/pkgver=$latest/; s/^pkgrel=.*/pkgrel=1/" PKGBUILD
+              sudo -u builder updpkgsums
+            fi
+          fi
+
           sudo -u builder makepkg -so --noconfirm
+          new=$(sed -n 's/^pkgver=//p' PKGBUILD)
+
+          recipe=$( (cd "$GITHUB_WORKSPACE/pkgs/$PKG" &&
+            sed '/^pkgver=/d; /^pkgrel=/d; /^sha[0-9]*sums=/d' ./*) | sha256sum | cut -d' ' -f1)
+          echo "$recipe" > "/tmp/out/state-$PKG"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "state-$PKG" -O /tmp/old 2>/dev/null || true
+
+          build=false
+          if [ "$new" != "$old" ] ||
+             ! cmp -s "/tmp/out/state-$PKG" /tmp/old ||
+             [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            build=true
+          fi
+          echo "$PKG: $old -> $new, build=$build"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        if: steps.check.outputs.build == 'true'
+        env:
+          PKG: ${{ matrix.pkg }}
+        run: |
+          cd /tmp/build
           if [ -x /usr/bin/sway ]; then setcap -r /usr/bin/sway || true; fi
-          sed -i "s/^pkgrel=.*/pkgrel=$rel.$GITHUB_RUN_NUMBER/" PKGBUILD
+          cp PKGBUILD "/tmp/out/PKGBUILD-$PKG"
+          sed -i "s/^pkgrel=.*/&.$GITHUB_RUN_NUMBER/" PKGBUILD
           sudo -u builder env LC_CTYPE=C.UTF-8 PKGDEST=/tmp/out makepkg -sef --holdver --noconfirm
-          cp "/tmp/state-$PKG" /tmp/out/
 
       - uses: actions/upload-artifact@v4
         if: steps.check.outputs.build == 'true'
@@ -99,7 +109,9 @@ jobs:
         shell: bash
     steps:
       - name: Install tools
-        run: pacman -Syu --noconfirm --needed github-cli
+        run: pacman -Syu --noconfirm --needed git github-cli
+
+      - uses: actions/checkout@v4
 
       - uses: actions/download-artifact@v4
         with:
@@ -144,3 +156,17 @@ jobs:
             while read -r a; do
               grep -qxF "$a" <<<"$keep" || gh release delete-asset "$TAG" "$a" -y
             done
+
+      - name: Commit new versions
+        run: |
+          shopt -s nullglob
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          for f in out/PKGBUILD-*; do
+            cp "$f" "pkgs/${f#out/PKGBUILD-}/PKGBUILD"
+          done
+          if git diff --quiet -- pkgs; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "update package versions" -- pkgs
+          git pull --rebase
+          git push
