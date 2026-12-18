@@ -2,7 +2,7 @@
 _pkgname=ly
 pkgname="$_pkgname"-git
 pkgver=1.5.0.rc1.r66.g746cbf6
-pkgrel=1
+pkgrel=2
 pkgdesc="TUI display manager"
 arch=(i686 x86_64 aarch64)
 url="https://github.com/fairyglade/ly.git"
@@ -36,6 +36,8 @@ package() {
     ZIG_GLOBAL_CACHE_DIR="$srcdir/zig-global-cache" \
     zig build installexe \
         --cache-dir "$srcdir/zig-cache" \
+        -Doptimize=ReleaseSafe \
+        -Dcpu=baseline \
         -Ddest_directory="$pkgdir" \
         -Dname="ly-dm" \
         -Dinit_system=systemd
