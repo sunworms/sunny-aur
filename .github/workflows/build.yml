@@ -24,12 +24,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - pkg: sway-scroll-git
+          - pkg: ly-git
           - pkg: foot-git
           - pkg: xdg-desktop-portal-termfilechooser-hunkyburrito-git
-          - pkg: fuzzel-git
-          - pkg: wlr-utils
-            tags: https://github.com/sjourdois/wlr-utils.git
     defaults:
       run:
         shell: bash
