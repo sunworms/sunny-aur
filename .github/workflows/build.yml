@@ -25,6 +25,7 @@ jobs:
       matrix:
         include:
           - pkg: ly-git
+          - pkg: ncdu-git
           - pkg: foot-git
           - pkg: xdg-desktop-portal-termfilechooser-hunkyburrito-git
     defaults:
