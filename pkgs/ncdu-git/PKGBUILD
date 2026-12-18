@@ -2,7 +2,7 @@
 # Contributor: Jonas Møller <jonas.moeller2@protonmail.com>
 pkgname=ncdu-git
 _pkgname=ncdu
-pkgver=2.10.0.r0.g0000000
+pkgver=2.13.0.r0.g2407d77
 pkgrel=1
 pkgdesc="Disk usage analyzer with an ncurses interface"
 arch=('x86_64')
