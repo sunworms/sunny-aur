@@ -31,7 +31,7 @@ PGO=auto
 
 pkgdesc='Wayland terminal emulator - fast, lightweight and minimalistic'
 pkgname=foot-git
-pkgver=1.28.0.r30.g556e30d1
+pkgver=1.29.0.r2.g974b312b
 pkgrel=1
 conflicts=('foot')
 replaces=('foot-themes')
