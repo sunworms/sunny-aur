@@ -24,7 +24,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - pkg: ly-git
           - pkg: ncdu-git
           - pkg: foot-git
           - pkg: sway-scroll-git
