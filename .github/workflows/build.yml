@@ -27,6 +27,7 @@ jobs:
           - pkg: ly-git
           - pkg: ncdu-git
           - pkg: foot-git
+          - pkg: sway-scroll-git
           - pkg: xdg-desktop-portal-termfilechooser-hunkyburrito-git
     defaults:
       run:
