@@ -3,7 +3,7 @@ name: build sunny-aur
 on:
   workflow_dispatch:
   push:
-    paths: ['pkgs/**', '.github/workflows/build.yml']
+    paths: ['pkgs/**', '.github/workflows/build.yml', '.github/scripts/**']
   schedule:
     - cron: '30 21 * * *'
 
@@ -69,7 +69,7 @@ jobs:
             fi
           fi
 
-          sudo -u builder makepkg -so --noconfirm
+          sudo -u builder makepkg -od --noconfirm
           new=$(sed -n 's/^pkgver=//p' PKGBUILD)
 
           recipe=$( (cd "$GITHUB_WORKSPACE/pkgs/$PKG" &&
@@ -94,6 +94,7 @@ jobs:
           cd /tmp/build
           if [ -x /usr/bin/sway ]; then setcap -r /usr/bin/sway || true; fi
           cp PKGBUILD "/tmp/out/PKGBUILD-$PKG"
+          bash "$GITHUB_WORKSPACE/.github/scripts/aur-deps.sh" /tmp/build
           sed -i "s/^pkgrel=.*/&.$GITHUB_RUN_NUMBER/" PKGBUILD
           sudo -u builder env LC_CTYPE=C.UTF-8 PKGDEST=/tmp/out makepkg -sef --holdver --noconfirm
 
@@ -122,7 +123,6 @@ jobs:
         with:
           pattern: pkg-*
           path: out
-          merge-multiple: true
 
       - name: Publish
         env:
@@ -131,6 +131,8 @@ jobs:
         run: |
           shopt -s nullglob
           mkdir -p out
+          # jobs can produce the same AUR dependency, so move files one at a time
+          find out -mindepth 2 -type f -exec mv -f {} out/ \;
           cd out
           pkgs=(*.pkg.tar.zst)
           if [ ${#pkgs[@]} = 0 ]; then echo "nothing new"; exit 0; fi
