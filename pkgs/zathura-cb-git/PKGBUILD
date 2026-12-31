@@ -3,7 +3,7 @@
 
 _gitname=zathura-cb
 pkgname=zathura-cb-git
-pkgver=0.1.12.r1.gd5e43d2
+pkgver=2026.07.18.r1.g9a9cc46
 pkgrel=1
 pkgdesc="Adds comic book support to zathura"
 arch=('i686' 'x86_64')
