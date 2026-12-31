@@ -26,7 +26,6 @@ jobs:
         include:
           - pkg: ncdu-git
           - pkg: foot-git
-          - pkg: sway-scroll-git
           - pkg: xdg-desktop-portal-termfilechooser-hunkyburrito-git
           - pkg: zathura-git
           - pkg: zathura-cb-git
