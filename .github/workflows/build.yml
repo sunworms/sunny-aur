@@ -28,6 +28,11 @@ jobs:
           - pkg: foot-git
           - pkg: sway-scroll-git
           - pkg: xdg-desktop-portal-termfilechooser-hunkyburrito-git
+          - pkg: zathura-git
+          - pkg: zathura-cb-git
+          - pkg: zathura-djvu-git
+          - pkg: zathura-pdf-mupdf-git
+          - pkg: zathura-ps-git
     defaults:
       run:
         shell: bash
