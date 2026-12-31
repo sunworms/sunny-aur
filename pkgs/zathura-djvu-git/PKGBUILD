@@ -3,7 +3,7 @@
 
 pkgname=zathura-djvu-git
 pkgrel=1
-pkgver=2026.05.10.r4.g98236af
+pkgver=2026.12.22.r1.g23d40f2
 pkgdesc="DjVu support for zathura"
 arch=('x86_64')
 url="https://pwmt.org/projects/zathura-djvu"
