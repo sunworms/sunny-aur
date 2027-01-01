@@ -2,7 +2,7 @@
 # Contributor: Moritz Lipp <mlq@pwmt.org>
 
 pkgname=zathura-git
-pkgver=2026.12.22.r11.gf5391ceb
+pkgver=2026.12.22.r14.g1ebe0804
 pkgrel=1
 pkgdesc="Minimalistic document viewer"
 arch=('x86_64')
